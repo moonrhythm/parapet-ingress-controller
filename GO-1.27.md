@@ -1,35 +1,36 @@
 # Go 1.27.0 upgrade — WS-over-h2 wrap blocker
 
-Status: **blocked** as of 2026-11-24. Rechecked on go1.27.4 with
-`golang.org/x/net v0.63.0` — still red. Recheck before bumping `go.mod`,
+Status: **blocked** as of 2026-12-09. Rechecked on go1.27.5 with
+`golang.org/x/net v0.64.0` — still red. Recheck before bumping `go.mod`,
 `golang:*-trixie` Dockerfiles, or CI `go-test.yaml`.
 
-Pinned today: `go 1.26.11`, `golang.org/x/net v0.63.0`,
-`golang:1.26.11-trixie`. 1.26 stays supported until 1.28 (~Feb 2027).
+Pinned today: `go 1.26.12`, `golang.org/x/net v0.64.0`,
+`golang:1.26.12-trixie`. 1.26 stays supported until 1.28 (~Feb 2027).
 
 ## Recheck
 
 Wrap is selected by the **compiler version**, not `go.mod`. Building this
 module with a 1.27 toolchain is enough to hit it.
 
-Use the newest 1.27 patch (last checked: go1.27.4).
+Use the newest 1.27 patch (last checked: go1.27.5).
 
 ```bash
-GOTOOLCHAIN=go1.27.4 go test ./proxy/ ./edge/ -count=1 -run 'WSTunnel|WSH2'
+GOTOOLCHAIN=go1.27.5 go test ./proxy/ ./edge/ -count=1 -run 'WSTunnel|WSH2'
 ```
 
 **Unblocked** only if that suite is green **without** `-tags http2legacy`.
 
 Then also run the full `./proxy/` `./edge/` packages (auto-h2c / ForceAttemptHTTP2
-passed on 1.27.0 and again on 1.27.4; keep them in the recheck). If still red, the
+passed on 1.27.0, 1.27.4, and 1.27.5; keep them in the recheck). If still red, the
 control case is:
 
 ```bash
-GOTOOLCHAIN=go1.27.4 go test -tags http2legacy ./proxy/ ./edge/ -count=1 -run 'WSTunnel|WSH2'
+GOTOOLCHAIN=go1.27.5 go test -tags http2legacy ./proxy/ ./edge/ -count=1 -run 'WSTunnel|WSH2'
 ```
 
-That was green on 1.27.0 / x/net v0.58.0 and again on 1.27.4 / x/net v0.63.0 —
-it only proves the old x/net client still works, not that we can ship 1.27.
+That was green on 1.27.0 / x/net v0.58.0, on 1.27.4 / x/net v0.63.0, and on
+1.27.5 / x/net v0.64.0 — it only proves the old x/net client still works, not
+that we can ship 1.27.
 
 ## Rechecked 2026-11-24 (go1.27.4)
 
@@ -58,6 +59,23 @@ v0.63.0, without `-tags http2legacy`:
 Error is still `net/http: invalid header field name ":protocol"`, so the
 h1 fallback does not fire. x/net v0.63.0 (2026-11-17) did not close the
 wrap hole.
+
+## Rechecked 2026-12-09 (go1.27.5)
+
+Not fixed. go1.27.5's release notes do not mention `:protocol`,
+`validateHeaders`, or extended CONNECT. The security fixes in 1.27.5 /
+1.26.12 are unrelated (HTTPS-proxy connection pooling, IDNA label limits,
+JSON error allocation, multipart / ReverseProxy header and trailer
+limits). x/net v0.64.0 carries the IDNA and HTTP/2 trailer fixes
+(CVE-2026-97044, CVE-2026-97047) and does not touch `:protocol`.
+
+Same failure on `GOTOOLCHAIN=go1.27.5`, `go.mod` at 1.26.12, x/net
+v0.64.0, without `-tags http2legacy`: the `proxy/` and `edge/`
+`WSTunnel|WSH2` list above still fails with
+`net/http: invalid header field name ":protocol"` (edge integration
+still 101→502 and 403→502). The rest of `./proxy/` and `./edge/`
+passes, including auto-h2c. The same `WSTunnel|WSH2` list passes with
+`-tags http2legacy`.
 
 ## What broke (2026-08-28)
 
