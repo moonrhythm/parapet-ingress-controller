@@ -58,7 +58,7 @@ trustcidr/                        # TRUST_PROXY spec -> parapet trust Conditiona
 debounce/                         # debounce helper used for reload coalescing
 edgecp/                           # edge control-plane lib (cert store, authz, reload, REST server)
 cmd/edge-controlplane/            # edge control-plane binary (see EDGE.md)
-edge/                             # edge proxy lib: certstore, cp (CP client), waf, coraza, ratelimit, refresh, forward (cache is parapet/pkg/cache)
+edge/                             # edge proxy lib: certstore, cp (CP client), waf, coraza, ratelimit, refresh, forward, cachedisk (response cache is parapet/pkg/cache; DiskCache adds the inode-derived entry limit + expiry sweep)
 cmd/edge-proxy/                   # out-of-cluster edge proxy binary (parapet framework; see EDGE.md)
 Dockerfile                        # controller image (multi-stage Go build, pure Go / no CGO, distroless/static)
 Dockerfile.edge-controlplane      # control-plane image (pure Go, distroless/static)

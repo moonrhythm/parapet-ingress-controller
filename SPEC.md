@@ -260,8 +260,9 @@ invariants:
   `private`/`no-store`/`no-cache`/`Set-Cookie`/`Vary: *`; ignores **client**
   request `Cache-Control`, CDN-style), `GET`/`HEAD` (QUERY is not cached: RFC 10008
   requires the cache key to incorporate request content, and the edge cache keys
-  on URL only), LRU-bounded, restart-
-  persistent, fail-static, `X-Cache: HIT|MISS|STALE|BYPASS` (BYPASS = stamped on
+  on URL only), LRU-bounded by body bytes and, on disk, by an automatic entry limit
+  derived from the filesystem's inode counts (no setting), with expired entries swept
+  at startup and hourly, restart-persistent, fail-static, `X-Cache: HIT|MISS|STALE|BYPASS` (BYPASS = stamped on
   responses ineligible for caching — non-cacheable method, upgrade, Range, or
   override bypass — that the cache proxies straight to the origin). This is an **edge-only** feature:
   the parapet controller does not cache, so there is no controller equivalent and

@@ -108,6 +108,7 @@ spec:
             #   value: "disk"
             - name: EDGE_CACHE_DIR
               value: /var/cache/parapet-edge
+            # The number of entries is bounded automatically from the volume's inodes.
             # - name: EDGE_CACHE_MAX_SIZE       # total on-disk bytes (default 1 GiB)
             #   value: "1073741824"
             # - name: EDGE_CACHE_MAX_FILE_SIZE  # per-object bytes (default 8 MiB)

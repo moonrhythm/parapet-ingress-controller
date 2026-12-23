@@ -29,3 +29,14 @@ func diskUsage(path string) (size, available uint64, ok bool) {
 	}
 	return size, available, true
 }
+
+// diskInodes reports the total and free inodes of the filesystem that holds path.
+// ok is false when statfs fails or the filesystem has no fixed inode count and
+// reports 0 (e.g. btrfs) — there is then nothing to run out of.
+func diskInodes(path string) (total, free uint64, ok bool) {
+	var st unix.Statfs_t
+	if err := unix.Statfs(path, &st); err != nil || st.Files == 0 {
+		return 0, 0, false
+	}
+	return st.Files, st.Ffree, true
+}

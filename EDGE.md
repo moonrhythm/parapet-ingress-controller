@@ -695,7 +695,9 @@ cacheable object locally removes a full origin round trip. Enabled with
   **streamed** to a temp file, so it survives restarts and isn't bounded by RSS,
   which matters given the edge's memory-pressure history) and **`memory`** (bodies
   in RAM, lost on restart). Total size is bounded by an **LRU** keyed on body
-  bytes (`EDGE_CACHE_MAX_SIZE`); per-object size by `EDGE_CACHE_MAX_FILE_SIZE`.
+  bytes (`EDGE_CACHE_MAX_SIZE`) and, on the disk backend, by an **automatic entry
+  limit** (see [below](#entry-limit-and-expiry-sweep)); per-object size by
+  `EDGE_CACHE_MAX_FILE_SIZE`.
   Both accept a unit suffix (`2gib`, `512mb`, …) as well as a bare byte count. A
   `Content-Length` over the cap is simply not cached (the client still gets the
   full response). A GET is cached **only with a `Content-Length`** and committed
@@ -765,10 +767,15 @@ cacheable object locally removes a full origin round trip. Enabled with
   | `parapet_cache_storage_max_bytes` | `edge_id` | cache on | `EDGE_CACHE_MAX_SIZE` body-byte cap (fill ratio = `storage_bytes / storage_max_bytes`) |
   | `parapet_cache_disk_size_bytes` | `edge_id` | disk backend | Total size of the filesystem that holds `EDGE_CACHE_DIR` (`statfs` blocks × bsize) |
   | `parapet_cache_disk_available_bytes` | `edge_id` | disk backend | Free bytes available to an unprivileged process on that filesystem (`statfs` Bavail) |
+  | `parapet_cache_storage_entries` | `edge_id` | disk backend | Entries currently held (two inodes each) |
+  | `parapet_cache_storage_max_entries` | `edge_id` | disk backend | The automatic entry limit; absent while there is none |
+  | `parapet_cache_disk_inodes` | `edge_id` | disk backend | Total inodes of the filesystem that holds `EDGE_CACHE_DIR` (`statfs` Files) |
+  | `parapet_cache_disk_available_inodes` | `edge_id` | disk backend | Free inodes on that filesystem (`statfs` Ffree) — alert on this as well as on bytes: at 0 nothing new can be cached |
 
   Disk series are **omitted** (not zeroed) on the memory backend and when
-  `statfs` fails, so a zero never looks like "the volume is full". Storage size
-  is **O(1)** via parapet `DiskStorage`/`MemoryStorage` `Size()`/`MaxSize()`
+  `statfs` fails, so a zero never looks like "the volume is full"; the inode pair
+  is also omitted on a filesystem with no fixed inode count (e.g. btrfs). Storage size
+  is **O(1)** via `DiskCache`/`MemoryStorage` `Size()`/`MaxSize()`
   (LRU body-byte weight vs configured cap — never a `Storage.Range` walk on
   scrape). Disk `Size()` may lag the on-disk footprint while the backend's
   background startup scan re-admits surviving entries (same lag as the byte cap).
@@ -795,6 +802,31 @@ cache); the edge accepts traffic immediately and the byte cap simply lags until
 the scan completes. Reaping is age-gated so a concurrent in-flight commit is never
 deleted.
 
+### Entry limit and expiry sweep
+
+Every entry costs **two inodes** whatever its size, so a long tail of small or
+one-off URLs (an API called with a random query parameter) can exhaust the
+filesystem's inodes while the byte cap is nowhere near reached. New entries then
+silently fail to store — a permanent `X-Cache: MISS` — and so does everything else
+on that filesystem. `edge.DiskCache` (`edge/cachedisk.go`) prevents that, with
+nothing to configure:
+
+- **Entry limit.** Derived from the filesystem's own inode counts: at most **half
+  of all inodes**, and at most **three quarters of those not used by anything
+  else**. It is re-derived every minute, so it follows a resized volume and
+  neighbours on a shared one. Past the limit the least recently used entries are
+  evicted. A filesystem that reports no inode count (e.g. btrfs) has no limit.
+- **Expiry sweep.** At startup and then hourly, entries past their freshness *and*
+  stale windows are deleted, instead of lingering until they are next looked up.
+  The memory backend gets the hourly sweep too.
+
+After a restart the limit is derived only once the entries already on disk have been
+counted; until then the entry count is not enforced. LRU recency isn't persisted, so
+an edge that has to shed at that point keeps the entries used since startup and
+drops others in no particular order. The limit is global, not per host: one host with
+unbounded URLs can still push out other hosts' entries. Use a [cache override](CACHE.md)
+`bypass` rule for such a path.
+
 ### WAF interaction (security note)
 
 The cache phases run **after** `request_filter`, so the edge WAF still screens
@@ -813,7 +845,9 @@ EDGE_CACHE_DIR           cache root, disk backend only (default /var/cache/parap
 EDGE_CACHE_MAX_SIZE      total size cap, LRU-evicted (default 1 GiB). Accepts a
                          unit suffix: a bare number is bytes, or use kb/mb/gb/tb
                          (decimal, 1000ⁿ) or kib/mib/gib/tib (binary, 1024ⁿ),
-                         e.g. "2gib", "512mb", "1.5gb" (case-insensitive)
+                         e.g. "2gib", "512mb", "1.5gb" (case-insensitive). The
+                         number of entries is bounded automatically as well (see
+                         "Entry limit and expiry sweep")
 EDGE_CACHE_MAX_FILE_SIZE per-object size cap (default 8 MiB; same unit suffixes)
 EDGE_CACHE_CHUNKED       cache GET responses with no Content-Length (chunked /
                          on-the-fly-compressed bodies — gzip/br/zstd) by buffering
