@@ -342,14 +342,18 @@ func main() {
 		switch envOr("EDGE_CACHE_BACKEND", "disk") {
 		case "memory":
 			storage = cache.NewMemory(maxSize)
+			go edge.RunExpirySweep(ctx, storage)
 			slog.Info("edge cache enabled (in-memory)", "max_size", maxSize, "max_file", maxFile)
 		default: // disk
 			dir := envOr("EDGE_CACHE_DIR", "/var/cache/parapet-edge")
-			d, err := cache.NewDisk(dir, maxSize)
+			// Bounded by entries as well as bytes, with the entry limit derived from
+			// the filesystem's inodes; Run also sweeps expired entries.
+			d, err := edge.NewDiskCache(dir, maxSize)
 			if err != nil {
 				slog.Error("edge cache: cannot init cache dir; caching disabled", "dir", dir, "error", err)
 			} else {
 				storage = d
+				go d.Run(ctx)
 				cacheDir = dir
 				purgeStatePath = filepath.Join(dir, "purge-state")
 				slog.Info("edge cache enabled (disk-backed)", "dir", dir, "max_size", maxSize, "max_file", maxFile)

@@ -100,8 +100,8 @@ func TestCacheStorageCollectorDisk(t *testing.T) {
 	t.Cleanup(func() { edgeID = old })
 
 	c := &cacheStorageCollector{storage: s, maxSize: s.MaxSize(), dir: dir}
-	// Storage pair + disk pair.
-	assert.Equal(t, 4, testutil.CollectAndCount(c))
+	// Storage pair + disk bytes pair + disk inodes pair.
+	assert.Equal(t, 6, testutil.CollectAndCount(c))
 
 	reg := prometheus.NewPedanticRegistry()
 	require.NoError(t, reg.Register(c))
@@ -121,6 +121,8 @@ func TestCacheStorageCollectorDisk(t *testing.T) {
 	assert.Greater(t, got["parapet_cache_disk_available_bytes"], 0.0)
 	// Available must not exceed total size.
 	assert.LessOrEqual(t, got["parapet_cache_disk_available_bytes"], got["parapet_cache_disk_size_bytes"])
+	assert.Greater(t, got["parapet_cache_disk_inodes"], 0.0)
+	assert.LessOrEqual(t, got["parapet_cache_disk_available_inodes"], got["parapet_cache_disk_inodes"])
 }
 
 func TestDiskUsageMissingPath(t *testing.T) {

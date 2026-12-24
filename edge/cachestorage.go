@@ -18,12 +18,21 @@ package edge
 //     holds EDGE_CACHE_DIR (disk backend only).
 //   - parapet_cache_disk_available_bytes{edge_id} free bytes available to an
 //     unprivileged process on that filesystem (statfs Bavail; disk backend only).
+//   - parapet_cache_storage_entries{edge_id}     entries currently held (disk
+//     backend only; each costs two inodes).
+//   - parapet_cache_storage_max_entries{edge_id} the automatic entry limit (see
+//     cachedisk.go; omitted while there is none).
+//   - parapet_cache_disk_inodes{edge_id}         total inodes of the filesystem that
+//     holds EDGE_CACHE_DIR (disk backend only).
+//   - parapet_cache_disk_available_inodes{edge_id} free inodes on that filesystem.
+//     A cache of small objects runs out of these long before it runs out of bytes.
 //
 // Disk series are omitted (not zeroed) when the backend is memory or when
-// statfs fails, so a zero never looks like "disk is full".
+// statfs fails, so a zero never looks like "disk is full". The inode pair is also
+// omitted on a filesystem that reports no inode count.
 //
 // Collection is pull-based (prometheus.Collector): values are sampled on scrape,
-// not on the request path. Storage size is O(1) via DiskStorage/MemoryStorage
+// not on the request path. Storage size is O(1) via DiskCache/MemoryStorage
 // Size() — never Storage.Range (that would readdir+read every .meta on every
 // scrape/push gather, competing with the cache volume).
 
@@ -56,16 +65,42 @@ var (
 		"Free bytes available to an unprivileged process on the filesystem holding the edge response-cache directory.",
 		[]string{"edge_id"}, nil,
 	)
+	descCacheStorageEntries = prometheus.NewDesc(
+		prometheus.BuildFQName(prom.Namespace, "", "cache_storage_entries"),
+		"Entries currently held by the edge response cache on disk (two inodes each).",
+		[]string{"edge_id"}, nil,
+	)
+	descCacheStorageMaxEntries = prometheus.NewDesc(
+		prometheus.BuildFQName(prom.Namespace, "", "cache_storage_max_entries"),
+		"Automatic entry limit of the edge response cache, derived from the filesystem's inode counts.",
+		[]string{"edge_id"}, nil,
+	)
+	descCacheDiskInodes = prometheus.NewDesc(
+		prometheus.BuildFQName(prom.Namespace, "", "cache_disk_inodes"),
+		"Total inodes of the filesystem holding the edge response-cache directory.",
+		[]string{"edge_id"}, nil,
+	)
+	descCacheDiskAvailableInodes = prometheus.NewDesc(
+		prometheus.BuildFQName(prom.Namespace, "", "cache_disk_available_inodes"),
+		"Free inodes on the filesystem holding the edge response-cache directory.",
+		[]string{"edge_id"}, nil,
+	)
 
 	cacheStorageOnce sync.Once
 )
 
-// storageSizer is implemented by parapet DiskStorage and MemoryStorage (O(1)
+// storageSizer is implemented by DiskCache and parapet's MemoryStorage (O(1)
 // LRU total + configured cap). Not on cache.Storage so custom backends stay free
 // of an observability obligation.
 type storageSizer interface {
 	Size() int64
 	MaxSize() int64
+}
+
+// entryCounter is implemented by DiskCache, the backend with an entry limit.
+type entryCounter interface {
+	Entries() int
+	MaxEntries() int
 }
 
 // cacheStorageCollector samples cache capacity + (when dir is set) the cache
@@ -104,6 +139,12 @@ func (c *cacheStorageCollector) Describe(ch chan<- *prometheus.Desc) {
 	if c.dir != "" {
 		ch <- descCacheDiskSizeBytes
 		ch <- descCacheDiskAvailableBytes
+		ch <- descCacheDiskInodes
+		ch <- descCacheDiskAvailableInodes
+	}
+	if _, ok := c.storage.(entryCounter); ok {
+		ch <- descCacheStorageEntries
+		ch <- descCacheStorageMaxEntries
 	}
 }
 
@@ -111,16 +152,24 @@ func (c *cacheStorageCollector) Collect(ch chan<- prometheus.Metric) {
 	id := edgeID
 	ch <- prometheus.MustNewConstMetric(descCacheStorageBytes, prometheus.GaugeValue, float64(storageBodyBytes(c.storage)), id)
 	ch <- prometheus.MustNewConstMetric(descCacheStorageMaxBytes, prometheus.GaugeValue, float64(c.maxSize), id)
+	if e, ok := c.storage.(entryCounter); ok {
+		ch <- prometheus.MustNewConstMetric(descCacheStorageEntries, prometheus.GaugeValue, float64(e.Entries()), id)
+		if limit := e.MaxEntries(); limit > 0 { // omit rather than report "no limit" as 0
+			ch <- prometheus.MustNewConstMetric(descCacheStorageMaxEntries, prometheus.GaugeValue, float64(limit), id)
+		}
+	}
 	if c.dir == "" {
 		return
 	}
-	size, avail, ok := diskUsage(c.dir)
-	if !ok {
-		// Omit rather than report 0 — a zero available looks like a full volume.
-		return
+	// Omit rather than report 0 — a zero available looks like a full volume.
+	if size, avail, ok := diskUsage(c.dir); ok {
+		ch <- prometheus.MustNewConstMetric(descCacheDiskSizeBytes, prometheus.GaugeValue, float64(size), id)
+		ch <- prometheus.MustNewConstMetric(descCacheDiskAvailableBytes, prometheus.GaugeValue, float64(avail), id)
 	}
-	ch <- prometheus.MustNewConstMetric(descCacheDiskSizeBytes, prometheus.GaugeValue, float64(size), id)
-	ch <- prometheus.MustNewConstMetric(descCacheDiskAvailableBytes, prometheus.GaugeValue, float64(avail), id)
+	if total, free, ok := diskInodes(c.dir); ok {
+		ch <- prometheus.MustNewConstMetric(descCacheDiskInodes, prometheus.GaugeValue, float64(total), id)
+		ch <- prometheus.MustNewConstMetric(descCacheDiskAvailableInodes, prometheus.GaugeValue, float64(free), id)
+	}
 }
 
 // storageBodyBytes returns the current LRU body-byte total for s via Size().
